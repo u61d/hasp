@@ -30,9 +30,12 @@ pub struct Guard {
     pub paths: Vec<String>,
     #[serde(default)]
     pub depth: usize,
-    // empty = every file
+    // * and ? work, empty = every file
     #[serde(default)]
     pub files: Vec<String>,
+    // left out even when files matches
+    #[serde(default)]
+    pub skip: Vec<String>,
     #[serde(default)]
     pub allow: Vec<PathBuf>,
     // prefix match
@@ -90,24 +93,31 @@ impl Guard {
     }
 
     pub fn wants(&self, name: &str) -> bool {
-        self.files.is_empty() || self.files.iter().any(|pat| glob(pat, name))
+        !self.skip.iter().any(|pat| glob(pat, name))
+            && (self.files.is_empty() || self.files.iter().any(|pat| glob(pat, name)))
     }
 }
 
-// only * is special
+// * is any run of characters, ? is exactly one
 fn glob(pat: &str, s: &str) -> bool {
-    let Some((head, tail)) = pat.split_once('*') else {
-        return pat == s;
-    };
-    let Some(rest) = s.strip_prefix(head) else {
-        return false;
-    };
-    if tail.is_empty() {
-        return true;
+    let mut p = pat.chars();
+    match p.next() {
+        None => s.is_empty(),
+        Some('*') => {
+            let rest = p.as_str();
+            s.char_indices()
+                .map(|(i, _)| i)
+                .chain([s.len()])
+                .any(|i| glob(rest, &s[i..]))
+        }
+        Some(c) => {
+            let mut t = s.chars();
+            match t.next() {
+                Some(d) if c == '?' || c == d => glob(p.as_str(), t.as_str()),
+                _ => false,
+            }
+        }
     }
-    (0..=rest.len())
-        .filter(|&i| rest.is_char_boundary(i))
-        .any(|i| glob(tail, &rest[i..]))
 }
 
 // uid >= 1000 with a real shell
@@ -151,6 +161,9 @@ mod tests {
         assert!(!glob("*.pem", "pem"));
         assert!(glob("key4.db", "key4.db"));
         assert!(!glob("key4.db", "key4.db-journal"));
+        assert!(glob("????????????????s", "D877F783D5D3EF8Cs"));
+        assert!(!glob("????????????????s", "settingss"));
+        assert!(glob("key_data?", "key_datas"));
     }
 
     #[test]
@@ -160,6 +173,7 @@ mod tests {
             paths: vec!["~/.ssh".into(), "/srv/keys".into()],
             depth: 0,
             files: vec![],
+            skip: vec![],
             allow: vec![],
             deny_args: vec![],
         };
@@ -172,6 +186,18 @@ mod tests {
                 PathBuf::from("/srv/keys")
             ]
         );
+    }
+
+    #[test]
+    fn skip_wins() {
+        let cfg = parse(
+            "mode = \"watch\"\n[[guard]]\nname = \"ssh\"\npaths = [\"~/.ssh\"]\nskip = [\"known_hosts*\", \"*.pub\"]\n",
+        )
+        .unwrap();
+        let g = &cfg.guards[0];
+        assert!(g.wants("id_ed25519"));
+        assert!(!g.wants("id_ed25519.pub"));
+        assert!(!g.wants("known_hosts.old"));
     }
 
     #[test]
