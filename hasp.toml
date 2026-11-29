@@ -1,7 +1,7 @@
-# restart after editing: sudo systemctl restart hasp
+# after editing: sudo systemctl reload hasp
 # ~/ = every users home. allow takes full paths.
 
-# watch = log only. switch to enforce once the journal is quiet
+# watch = log only. switch to enforce once `sudo hasp log` is quiet
 mode = "watch"
 allow_root = true
 log_allowed = false # handy when building allow lists
@@ -10,6 +10,8 @@ rescan_secs = 30
 [[guard]]
 name = "ssh"
 paths = ["~/.ssh"]
+# not secret, and curl reads known_hosts every time it runs
+skip = ["known_hosts*", "*.pub", "authorized_keys", "config"]
 allow = [
   "/usr/bin/ssh",
   "/usr/bin/scp",
@@ -84,11 +86,13 @@ deny_args = ["--headless", "--remote-debugging-port", "--remote-debugging-pipe"]
 name = "telegram"
 paths = ["~/.local/share/TelegramDesktop/tdata"]
 depth = 1
+# the session: key_datas plus the 16-hex-char files and folder, not the
+# emoji/font caches
+files = ["key_data*", "????????????????s", "maps", "configs"]
 allow = ["/usr/bin/Telegram", "/usr/bin/telegram-desktop"]
 
-[[guard]]
-name = "discord"
-paths = ["~/.config/discord/Local Storage/leveldb"]
-allow = ["/opt/discord/Discord"]
+# no discord: its updater installs the real app into ~/.config/discord, so
+# anything running as you can change it, and token stealers do exactly that
+# by patching its js. hasp can't tell that apart from discord itself
 
 # no electrum: its python, and allowing /usr/bin/python allows everything
