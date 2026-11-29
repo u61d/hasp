@@ -1,0 +1,94 @@
+# restart after editing: sudo systemctl restart hasp
+# ~/ = every users home. allow takes full paths.
+
+# watch = log only. switch to enforce once the journal is quiet
+mode = "watch"
+allow_root = true
+log_allowed = false # handy when building allow lists
+rescan_secs = 30
+
+[[guard]]
+name = "ssh"
+paths = ["~/.ssh"]
+allow = [
+  "/usr/bin/ssh",
+  "/usr/bin/scp",
+  "/usr/bin/sftp",
+  "/usr/bin/ssh-add",
+  "/usr/bin/ssh-agent",
+  "/usr/bin/ssh-keygen",
+  "/usr/lib/gcr-ssh-agent",
+]
+
+[[guard]]
+name = "gnupg"
+paths = ["~/.gnupg"]
+depth = 1
+allow = [
+  "/usr/bin/gpg",
+  "/usr/bin/gpg-agent",
+  "/usr/bin/gpgsm",
+  "/usr/bin/gpgconf",
+  "/usr/bin/gpg-connect-agent",
+  "/usr/bin/dirmngr",
+  "/usr/lib/gnupg/keyboxd",
+  "/usr/lib/gnupg/scdaemon",
+]
+
+[[guard]]
+name = "firefox"
+paths = ["~/.mozilla/firefox", "~/.config/mozilla/firefox"]
+depth = 1
+files = [
+  "logins.json",
+  "key4.db",
+  "cookies.sqlite",
+  "cert9.db",
+  "formhistory.sqlite",
+]
+allow = ["/usr/lib/firefox/firefox"]
+deny_args = [
+  "--headless",
+  "-headless",
+  "--marionette",
+  "-marionette",
+  "--remote-debugging-port",
+  "--start-debugger-server",
+]
+
+[[guard]]
+name = "chromium"
+paths = ["~/.config/chromium"]
+depth = 2
+files = ["Login Data*", "Cookies", "Web Data", "Local State"]
+allow = ["/usr/lib/chromium/chromium"]
+deny_args = ["--headless", "--remote-debugging-port", "--remote-debugging-pipe"]
+
+[[guard]]
+name = "chrome"
+paths = ["~/.config/google-chrome"]
+depth = 2
+files = ["Login Data*", "Cookies", "Web Data", "Local State"]
+allow = ["/opt/google/chrome/chrome"]
+deny_args = ["--headless", "--remote-debugging-port", "--remote-debugging-pipe"]
+
+[[guard]]
+name = "brave"
+paths = ["~/.config/BraveSoftware/Brave-Browser"]
+depth = 2
+files = ["Login Data*", "Cookies", "Web Data", "Local State"]
+allow = ["/opt/brave-bin/brave", "/opt/brave.com/brave/brave"]
+deny_args = ["--headless", "--remote-debugging-port", "--remote-debugging-pipe"]
+
+[[guard]]
+name = "telegram"
+paths = ["~/.local/share/TelegramDesktop/tdata"]
+depth = 1
+allow = ["/usr/bin/Telegram", "/usr/bin/telegram-desktop"]
+
+[[guard]]
+name = "discord"
+paths = ["~/.config/discord/Local Storage/leveldb"]
+allow = ["/opt/discord/Discord"]
+
+# no electrum: its python, and allowing /usr/bin/python allows everything

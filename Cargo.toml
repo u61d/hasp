@@ -1,0 +1,21 @@
+[package]
+name = "hasp"
+version = "0.1.0"
+edition = "2024"
+description = "Keeps programs that have no business there out of your SSH keys, browser profiles and wallets"
+license = "MIT"
+
+[dependencies]
+nix = { version = "0.32", features = [
+  "fanotify",
+  "inotify",
+  "fs",
+  "poll",
+  "user",
+] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[profile.release]
+lto = true
+strip = true

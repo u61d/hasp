@@ -1,0 +1,26 @@
+[Unit]
+Description=hasp: guard secret files against programs that shouldn't read them
+Documentation=https://github.com/u61d/hasp
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/bin/hasp run
+Restart=on-failure
+RestartSec=2
+
+# fanotify, /proc of other users, reading 0700 homes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target
