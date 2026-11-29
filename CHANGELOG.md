@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- `hasp check | head` no longer panics on the closed pipe
 - `hasp log`: blocks grouped by program, `--all` for every event
 - `hasp learn`: suggests allow entries from the log, skips shells,
   interpreters and other generic tools
@@ -9,7 +10,7 @@
 - `systemctl reload hasp` reloads the config, a broken one is rejected
 - log lines carry syslog levels, blocks are warnings
 - `?` in file patterns, `skip` to leave files out
-- ssh guard skips known_hosts, *.pub, authorized_keys and config. curl
+- ssh guard skips known_hosts, \*.pub, authorized_keys and config. curl
   reads known_hosts on every run, and none of them are secret
 - telegram guard only covers the session files now
 - dropped the discord guard: discord runs from ~/.config/discord, where any

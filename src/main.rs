@@ -14,6 +14,7 @@ mod guard;
 mod proc;
 mod report;
 
+use nix::sys::signal::{SigHandler, Signal, signal};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::OnceLock;
@@ -58,6 +59,14 @@ fn main() -> ExitCode {
         }
     }
     let Some(cmd) = cmd else { return bad_usage() };
+
+    if cmd != "run" {
+        // die quietly on a closed pipe (hasp log | head) like other cli tools
+        // SAFETY: nothing else is running yet
+        unsafe {
+            let _ = signal(Signal::SIGPIPE, SigHandler::SigDfl);
+        }
+    }
 
     let res = match cmd.as_str() {
         "log" => report::log(all),
