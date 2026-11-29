@@ -9,8 +9,10 @@ macro_rules! log {
 }
 
 mod config;
+mod events;
 mod guard;
 mod proc;
+mod report;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -24,12 +26,16 @@ usage: hasp <command> [-c CONFIG]
 commands:
   run     start guarding (needs root, normally started by systemd)
   check   list the files that would be guarded and exit
+  log     what was blocked, grouped by program (--all: every event)
+  learn   suggest allow entries from the log
 
-default config: /etc/hasp/hasp.toml";
+default config: /etc/hasp/hasp.toml
+reload after editing it: systemctl reload hasp";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut cmd = None;
+    let mut all = false;
     let mut cfg_path = PathBuf::from(DEFAULT_CONFIG);
 
     while let Some(arg) = args.next() {
@@ -46,23 +52,21 @@ fn main() -> ExitCode {
                 println!("hasp {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
-            "run" | "check" if cmd.is_none() => cmd = Some(arg),
+            "-a" | "--all" => all = true,
+            "run" | "check" | "log" | "learn" if cmd.is_none() => cmd = Some(arg),
             _ => return bad_usage(),
         }
     }
     let Some(cmd) = cmd else { return bad_usage() };
 
-    let cfg = match config::load(&cfg_path) {
-        Ok(c) => c,
-        Err(e) => {
-            log!(3, "hasp: {}: {e}", cfg_path.display());
-            return ExitCode::FAILURE;
-        }
-    };
-
     let res = match cmd.as_str() {
-        "run" => guard::run(cfg),
-        _ => guard::check(&cfg),
+        "log" => report::log(all),
+        "learn" => report::learn(),
+        _ => match config::load(&cfg_path) {
+            Ok(cfg) if cmd == "run" => guard::run(cfg, &cfg_path),
+            Ok(cfg) => guard::check(&cfg),
+            Err(e) => Err(format!("{}: {e}", cfg_path.display())),
+        },
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,

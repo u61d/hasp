@@ -5,8 +5,11 @@ After=local-fs.target
 
 [Service]
 ExecStart=/usr/local/bin/hasp run
+ExecReload=/usr/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
+StateDirectory=hasp
+StateDirectoryMode=0700
 
 # fanotify, /proc of other users, reading 0700 homes
 CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH

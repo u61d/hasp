@@ -1,7 +1,9 @@
 // inode marks via fanotify, inotify on the dirs for files that show up later
-// (new keys, atomic saves) plus a full rescan every rescan_secs
+// (new keys, atomic saves) plus a full rescan every rescan_secs.
+// SIGHUP reloads the config
 
 use crate::config::{self, Config, Mode};
+use crate::events::{self, Event};
 use crate::proc::{self, Proc, Verdict};
 use nix::errno::Errno;
 use nix::fcntl::AT_FDCWD;
@@ -11,6 +13,8 @@ use nix::sys::fanotify::{
     Response,
 };
 use nix::sys::inotify::{AddWatchFlags, InitFlags as InotifyFlags, Inotify, WatchDescriptor};
+use nix::sys::signal::{SigSet, Signal};
+use nix::sys::signalfd::{SfdFlags, SignalFd};
 use nix::sys::stat::fstat;
 use std::collections::HashMap;
 use std::fs;
@@ -31,9 +35,10 @@ struct Daemon {
     // doesn't unguard it
     files: HashMap<(u64, u64), usize>,
     dirs: HashMap<WatchDescriptor, (PathBuf, usize)>,
+    events: events::Log,
 }
 
-pub fn run(cfg: Config) -> Result<(), String> {
+pub fn run(cfg: Config, cfg_path: &Path) -> Result<(), String> {
     if !nix::unistd::geteuid().is_root() {
         return Err("run needs root".into());
     }
@@ -49,42 +54,40 @@ pub fn run(cfg: Config) -> Result<(), String> {
     let ino = Inotify::init(InotifyFlags::IN_NONBLOCK | InotifyFlags::IN_CLOEXEC)
         .map_err(|e| format!("inotify_init: {e}"))?;
 
+    let mut hup = SigSet::empty();
+    hup.add(Signal::SIGHUP);
+    hup.thread_block()
+        .map_err(|e| format!("blocking SIGHUP: {e}"))?;
+    let sig = SignalFd::with_flags(&hup, SfdFlags::SFD_NONBLOCK | SfdFlags::SFD_CLOEXEC)
+        .map_err(|e| format!("signalfd: {e}"))?;
+
     let mut d = Daemon {
         cfg,
         fan,
         ino,
         files: HashMap::new(),
         dirs: HashMap::new(),
+        events: events::Log::open(),
     };
     d.scan();
-    let mode = match d.cfg.mode {
-        Mode::Watch => "watch mode, nothing is blocked",
-        Mode::Enforce => "enforcing",
-    };
-    log!(
-        5,
-        "hasp {}: {mode}; guarding {} files in {} folders",
-        env!("CARGO_PKG_VERSION"),
-        d.files.len(),
-        d.dirs.len()
-    );
+    log!(5, "hasp {}: {}", env!("CARGO_PKG_VERSION"), d.summary());
 
-    let every = Duration::from_secs(d.cfg.rescan_secs.max(5));
-    let mut next_scan = Instant::now() + every;
+    let mut next_scan = Instant::now() + d.every();
     loop {
         let wait = next_scan.saturating_duration_since(Instant::now());
         let timeout = PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX);
-        let (fan_ready, ino_ready) = {
+        let (fan_ready, ino_ready, sig_ready) = {
             let mut fds = [
                 PollFd::new(d.fan.as_fd(), PollFlags::POLLIN),
                 PollFd::new(d.ino.as_fd(), PollFlags::POLLIN),
+                PollFd::new(sig.as_fd(), PollFlags::POLLIN),
             ];
             match poll(&mut fds, timeout) {
                 Ok(_) | Err(Errno::EINTR) => {}
                 Err(e) => return Err(format!("poll: {e}")),
             }
             let ready = |f: &PollFd| f.revents().is_some_and(|r| r.contains(PollFlags::POLLIN));
-            (ready(&fds[0]), ready(&fds[1]))
+            (ready(&fds[0]), ready(&fds[1]), ready(&fds[2]))
         };
 
         if fan_ready {
@@ -100,14 +103,48 @@ pub fn run(cfg: Config) -> Result<(), String> {
         if ino_ready && d.new_files() {
             next_scan = next_scan.min(Instant::now() + Duration::from_secs(1));
         }
+        if sig_ready {
+            while let Ok(Some(_)) = sig.read_signal() {}
+            d.reload(cfg_path);
+            next_scan = Instant::now() + d.every();
+        }
         if Instant::now() >= next_scan {
             d.scan();
-            next_scan = Instant::now() + every;
+            next_scan = Instant::now() + d.every();
         }
     }
 }
 
 impl Daemon {
+    fn summary(&self) -> String {
+        let mode = match self.cfg.mode {
+            Mode::Watch => "watch mode, nothing is blocked",
+            Mode::Enforce => "enforcing",
+        };
+        format!(
+            "{mode}; guarding {} files in {} folders",
+            self.files.len(),
+            self.dirs.len()
+        )
+    }
+
+    fn every(&self) -> Duration {
+        Duration::from_secs(self.cfg.rescan_secs.max(5))
+    }
+
+    fn reload(&mut self, path: &Path) {
+        match config::load(path) {
+            Ok(cfg) => {
+                self.cfg = cfg;
+                // guard indexes may have moved
+                self.files.clear();
+                self.scan();
+                log!(5, "hasp: reloaded, {}", self.summary());
+            }
+            Err(e) => log!(3, "hasp: reload failed, keeping the old config: {e}"),
+        }
+    }
+
     fn scan(&mut self) {
         let mut dirs = HashMap::new();
         let mut found = Vec::new();
@@ -171,7 +208,7 @@ impl Daemon {
         rescan
     }
 
-    fn answer(&self, ev: &FanotifyEvent) {
+    fn answer(&mut self, ev: &FanotifyEvent) {
         if !ev.check_version() {
             log!(3, "hasp: fanotify metadata version mismatch, exiting");
             std::process::exit(1);
@@ -181,7 +218,8 @@ impl Daemon {
             return;
         }
         // never leave the opener hanging, even on a panic
-        let deny = catch_unwind(AssertUnwindSafe(|| self.decide(ev))).unwrap_or(false);
+        let event = catch_unwind(AssertUnwindSafe(|| self.decide(ev))).unwrap_or(None);
+        let deny = event.as_ref().is_some_and(|e| e.blocked);
         let response = if deny {
             Response::FAN_DENY
         } else {
@@ -190,18 +228,33 @@ impl Daemon {
         if let Err(e) = self.fan.write_response(FanotifyResponse::new(fd, response)) {
             log!(3, "hasp: answering pid {}: {e}", ev.pid());
         }
+        // logged after answering, so the opener isn't kept waiting on disk
+        if let Some(e) = event {
+            log!(
+                4,
+                "{} [{}] {} by {} (pid {}, uid {}): {}; parents: {}",
+                if e.blocked { "blocked" } else { "would block" },
+                e.guard,
+                e.file,
+                e.exe,
+                e.pid,
+                e.uid,
+                e.why,
+                e.parents
+            );
+            self.events.write(&e);
+        }
     }
 
-    fn decide(&self, ev: &FanotifyEvent) -> bool {
+    // Some(event) if the open looks wrong
+    fn decide(&self, ev: &FanotifyEvent) -> Option<Event> {
         let pid = ev.pid();
         if pid as u32 == std::process::id() {
-            return false;
+            return None;
         }
-        let Some(fd) = ev.fd() else { return false };
-        let Ok(st) = fstat(fd) else { return false };
-        let Some(&gi) = self.files.get(&(st.st_dev, st.st_ino)) else {
-            return false;
-        };
+        let fd = ev.fd()?;
+        let st = fstat(fd).ok()?;
+        let &gi = self.files.get(&(st.st_dev, st.st_ino))?;
         let g = &self.cfg.guards[gi];
         let file = fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).unwrap_or_default();
         let p = Proc::read(pid);
@@ -221,20 +274,19 @@ impl Daemon {
                         file.display()
                     );
                 }
-                false
+                None
             }
-            Verdict::Block(why) => {
-                let enforce = self.cfg.mode == Mode::Enforce;
-                log!(
-                    4,
-                    "{} [{}] {} by {exe} (pid {pid}, uid {uid}): {why}; parents: {}",
-                    if enforce { "blocked" } else { "would block" },
-                    g.name,
-                    file.display(),
-                    proc::lineage(p.ppid, 4)
-                );
-                enforce
-            }
+            Verdict::Block(why) => Some(Event {
+                time: events::now(),
+                blocked: self.cfg.mode == Mode::Enforce,
+                guard: g.name.clone(),
+                pid,
+                uid,
+                exe,
+                file: file.display().to_string(),
+                why,
+                parents: proc::lineage(p.ppid, 4),
+            }),
         }
     }
 }

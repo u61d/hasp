@@ -4,6 +4,8 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+pub const NOT_ALLOWED: &str = "not on the allow list";
+
 pub enum Verdict {
     Allow(String),
     Block(String),
@@ -64,7 +66,7 @@ pub fn judge(g: &Guard, p: &Proc, allow_root: bool) -> Verdict {
         return Block("can't tell which program it is".into());
     };
     if !g.allow.iter().any(|a| a == exe) {
-        return Block("not on the allow list".into());
+        return Block(NOT_ALLOWED.into());
     }
     if !root_only(exe) {
         return Block(format!(
@@ -88,7 +90,7 @@ pub fn judge(g: &Guard, p: &Proc, allow_root: bool) -> Verdict {
 }
 
 // only root can change the file or any dir above it
-fn root_only(path: &Path) -> bool {
+pub fn root_only(path: &Path) -> bool {
     for (i, p) in path.ancestors().enumerate() {
         match fs::symlink_metadata(p) {
             Ok(md) => {
