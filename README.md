@@ -1,7 +1,7 @@
 # hasp
 
 Blocks programs from opening files they shouldn't touch: ssh/gpg keys,
-saved browser logins and cookies, telegram/discord sessions. Each file gets
+saved browser logins and cookies, telegram sessions. Each file gets
 an allow list of programs, anything else is denied.
 
 Uses fanotify permission events, so the open is held in the kernel until
@@ -47,25 +47,37 @@ sudo systemctl enable --now hasp
 `sudo hasp check` lists the guarded files and any allowed program that isn't
 installed.
 
-Watch the log for a few days:
+Let it run for a few days, then see what it caught:
 
 ```sh
-journalctl -u hasp -f
+sudo hasp log
 ```
 
 ```
-would block [ssh] /home/me/.ssh/id_ed25519 by /usr/bin/cat (pid 4242, uid 1000): not on the allow list; parents: bash[4200] < kitty[1022] < systemd[1001]
+guard      program        times  last         reason
+ssh        /usr/bin/cat       3  11-29 18:07  not on the allow list
+firefox    /tmp/.x/upd        1  11-29 21:40  not on the allow list
 ```
 
-Add anything legit to `allow`, then set `mode = "enforce"` in
-/etc/hasp/hasp.toml and `sudo systemctl restart hasp`.
+`sudo hasp log --all` prints every event. Blocks also go to the journal as
+warnings (`journalctl -u hasp -p warning`), but `hasp log` keeps its own copy
+in /var/lib/hasp, so it works with a volatile journal too.
+
+`sudo hasp learn` turns the log into allow entries you can paste. It leaves
+out shells, interpreters and tools like cat or curl, because allowing those
+would let any script in, and lists anything that looked tampered with
+separately.
+
+Add what's legit to `allow`, set `mode = "enforce"` in /etc/hasp/hasp.toml
+and `sudo systemctl reload hasp`. A broken config is rejected and the old
+one keeps running.
 
 Uninstall:
 
 ```sh
 sudo systemctl disable --now hasp
 sudo rm /usr/local/bin/hasp /etc/systemd/system/hasp.service
-sudo rm -r /etc/hasp
+sudo rm -r /etc/hasp /var/lib/hasp
 ```
 
 ## Config
@@ -75,13 +87,14 @@ sudo rm -r /etc/hasp
 name = "firefox"
 paths = ["~/.mozilla/firefox"]   # ~/ = every user's home
 depth = 1                        # how many dirs down to look
-files = ["logins.json", "key4.db", "cookies.sqlite"]   # * works, empty = all
+files = ["logins.json", "key4.db", "cookies.sqlite"]   # * and ? work, empty = all
+skip = ["*.bak"]                 # left out even if files matches
 allow = ["/usr/lib/firefox/firefox"]
 deny_args = ["--headless", "--marionette"]
 ```
 
-The shipped hasp.toml covers ssh, gnupg, firefox, chromium, chrome, brave,
-telegram and discord. No flatpak paths yet.
+The shipped hasp.toml covers ssh, gnupg, firefox, chromium, chrome, brave
+and telegram. No flatpak paths yet.
 
 ## Limitations
 
@@ -90,6 +103,9 @@ telegram and discord. No flatpak paths yet.
   still trusted
 - interpreters can't be allow-listed, allowing python allows every script.
   so no electrum etc.
+- same for apps that keep their own code in your home folder, like
+  discord's updater. anything running as you can patch them, so hasp
+  can't vouch for them
 - no notifications yet, blocked programs just get EPERM and the reason
   goes to the journal
 
