@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- `hasp agent`: desktop notifications for blocks on your files, with an
+  "Allow always" button for programs that are safe to allow
+- `hasp allow GUARD PROGRAM`: saves to /etc/hasp/allowed, the button runs
+  it through pkexec
+- the daemon serves /run/hasp/agent.sock, write-only, each user only hears
+  about their own files
+- hasp-agent.service user unit
+
 ## 0.2.0
 
 - `hasp check | head` no longer panics on the closed pipe

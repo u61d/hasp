@@ -76,9 +76,41 @@ Uninstall:
 
 ```sh
 sudo systemctl disable --now hasp
-sudo rm /usr/local/bin/hasp /etc/systemd/system/hasp.service
+sudo rm /usr/local/bin/hasp /etc/systemd/system/hasp.service /etc/systemd/user/hasp-agent.service
 sudo rm -r /etc/hasp /var/lib/hasp
 ```
+
+## Notifications
+
+`hasp agent` runs as you and shows a notification for every block on your
+files. Needs a notification daemon (mako, dunst, swaync, your bar's...) and,
+for the button, a polkit agent (e.g. hyprpolkitagent).
+
+Hyprland, in hyprland.conf:
+
+```
+exec-once = hasp agent
+```
+
+Other desktops / uwsm:
+
+```sh
+sudo install -Dm644 hasp-agent.service /etc/systemd/user/hasp-agent.service
+systemctl --user enable --now hasp-agent
+```
+
+Programs that are safe to allow get an "Allow always" button. It asks for
+your password and adds the program to /etc/hasp/allowed, so malware running
+as you can't click it for itself. Same from a terminal:
+
+```sh
+sudo hasp allow ssh /usr/bin/some-tool
+```
+
+Shells, interpreters, generic tools and anything in a user-writable folder
+never get the button, and `hasp allow` refuses them.
+
+The same program on the same guard notifies at most once a minute.
 
 ## Config
 
@@ -106,12 +138,10 @@ and telegram. No flatpak paths yet.
 - same for apps that keep their own code in your home folder, like
   discord's updater. anything running as you can patch them, so hasp
   can't vouch for them
-- no notifications yet, blocked programs just get EPERM and the reason
-  goes to the journal
 
 ## TODO
 
-- desktop notifications with allow once/always
+- allow once (for a few minutes) next to allow always
 - sandbox for npm/pip/makepkg so install scripts can't see $HOME
 - AUR package
 
