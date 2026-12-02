@@ -1,6 +1,6 @@
 [package]
 name = "hasp"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Keeps programs that have no business there out of your SSH keys, browser profiles and wallets"
 license = "MIT"
@@ -13,6 +13,7 @@ nix = { version = "0.32", features = [
   "poll",
   "user",
   "signal",
+  "socket",
 ] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"

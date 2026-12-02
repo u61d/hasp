@@ -8,9 +8,11 @@ macro_rules! log {
     };
 }
 
+mod agent;
 mod config;
 mod events;
 mod guard;
+mod notify;
 mod proc;
 mod report;
 
@@ -29,6 +31,9 @@ commands:
   check   list the files that would be guarded and exit
   log     what was blocked, grouped by program (--all: every event)
   learn   suggest allow entries from the log
+  agent   show blocks as desktop notifications (run as yourself)
+  allow GUARD PROGRAM
+          allow a program for a guard, saved in /etc/hasp/allowed
 
 default config: /etc/hasp/hasp.toml
 reload after editing it: systemctl reload hasp";
@@ -37,6 +42,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut cmd = None;
     let mut all = false;
+    let mut rest = Vec::new();
     let mut cfg_path = PathBuf::from(DEFAULT_CONFIG);
 
     while let Some(arg) = args.next() {
@@ -54,7 +60,10 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "-a" | "--all" => all = true,
-            "run" | "check" | "log" | "learn" if cmd.is_none() => cmd = Some(arg),
+            "run" | "check" | "log" | "learn" | "agent" | "allow" if cmd.is_none() => {
+                cmd = Some(arg)
+            }
+            _ if cmd.as_deref() == Some("allow") && rest.len() < 2 => rest.push(arg),
             _ => return bad_usage(),
         }
     }
@@ -71,6 +80,9 @@ fn main() -> ExitCode {
     let res = match cmd.as_str() {
         "log" => report::log(all),
         "learn" => report::learn(),
+        "agent" => agent::agent(),
+        "allow" if rest.len() == 2 => agent::allow(&cfg_path, &rest[0], &rest[1]),
+        "allow" => return bad_usage(),
         _ => match config::load(&cfg_path) {
             Ok(cfg) if cmd == "run" => guard::run(cfg, &cfg_path),
             Ok(cfg) => guard::check(&cfg),

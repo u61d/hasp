@@ -23,7 +23,7 @@ pub struct Event {
 }
 
 impl Event {
-    fn to_line(&self) -> String {
+    pub fn to_line(&self) -> String {
         let verdict = if self.blocked {
             "blocked"
         } else {
@@ -45,7 +45,7 @@ impl Event {
         line
     }
 
-    fn parse(line: &str) -> Option<Event> {
+    pub fn parse(line: &str) -> Option<Event> {
         let f: Vec<String> = line.split('\t').map(unescape).collect();
         if f.len() != 9 {
             return None;

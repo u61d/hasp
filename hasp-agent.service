@@ -1,0 +1,14 @@
+# user unit: systemctl --user enable --now hasp-agent
+# on hyprland without uwsm use exec-once = hasp agent instead
+
+[Unit]
+Description=hasp desktop notifications
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/hasp agent
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

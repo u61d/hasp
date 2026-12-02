@@ -4,6 +4,7 @@
 
 use crate::config::{self, Config, Mode};
 use crate::events::{self, Event};
+use crate::notify::Hub;
 use crate::proc::{self, Proc, Verdict};
 use nix::errno::Errno;
 use nix::fcntl::AT_FDCWD;
@@ -36,6 +37,7 @@ struct Daemon {
     files: HashMap<(u64, u64), usize>,
     dirs: HashMap<WatchDescriptor, (PathBuf, usize)>,
     events: events::Log,
+    hub: Hub,
 }
 
 pub fn run(cfg: Config, cfg_path: &Path) -> Result<(), String> {
@@ -68,6 +70,7 @@ pub fn run(cfg: Config, cfg_path: &Path) -> Result<(), String> {
         files: HashMap::new(),
         dirs: HashMap::new(),
         events: events::Log::open(),
+        hub: Hub::open(),
     };
     d.scan();
     log!(5, "hasp {}: {}", env!("CARGO_PKG_VERSION"), d.summary());
@@ -76,18 +79,26 @@ pub fn run(cfg: Config, cfg_path: &Path) -> Result<(), String> {
     loop {
         let wait = next_scan.saturating_duration_since(Instant::now());
         let timeout = PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX);
-        let (fan_ready, ino_ready, sig_ready) = {
-            let mut fds = [
+        let (fan_ready, ino_ready, sig_ready, sock_ready) = {
+            let mut fds = vec![
                 PollFd::new(d.fan.as_fd(), PollFlags::POLLIN),
                 PollFd::new(d.ino.as_fd(), PollFlags::POLLIN),
                 PollFd::new(sig.as_fd(), PollFlags::POLLIN),
             ];
+            if let Some(l) = &d.hub.listener {
+                fds.push(PollFd::new(l.as_fd(), PollFlags::POLLIN));
+            }
             match poll(&mut fds, timeout) {
                 Ok(_) | Err(Errno::EINTR) => {}
                 Err(e) => return Err(format!("poll: {e}")),
             }
             let ready = |f: &PollFd| f.revents().is_some_and(|r| r.contains(PollFlags::POLLIN));
-            (ready(&fds[0]), ready(&fds[1]), ready(&fds[2]))
+            (
+                ready(&fds[0]),
+                ready(&fds[1]),
+                ready(&fds[2]),
+                fds.get(3).is_some_and(ready),
+            )
         };
 
         if fan_ready {
@@ -99,6 +110,9 @@ pub fn run(cfg: Config, cfg_path: &Path) -> Result<(), String> {
                     d.answer(ev);
                 }
             }
+        }
+        if sock_ready {
+            d.hub.accept();
         }
         if ino_ready && d.new_files() {
             next_scan = next_scan.min(Instant::now() + Duration::from_secs(1));
@@ -219,7 +233,7 @@ impl Daemon {
         }
         // never leave the opener hanging, even on a panic
         let event = catch_unwind(AssertUnwindSafe(|| self.decide(ev))).unwrap_or(None);
-        let deny = event.as_ref().is_some_and(|e| e.blocked);
+        let deny = event.as_ref().is_some_and(|(e, _)| e.blocked);
         let response = if deny {
             Response::FAN_DENY
         } else {
@@ -229,7 +243,7 @@ impl Daemon {
             log!(3, "hasp: answering pid {}: {e}", ev.pid());
         }
         // logged after answering, so the opener isn't kept waiting on disk
-        if let Some(e) = event {
+        if let Some((e, owner)) = event {
             log!(
                 4,
                 "{} [{}] {} by {} (pid {}, uid {}): {}; parents: {}",
@@ -243,11 +257,12 @@ impl Daemon {
                 e.parents
             );
             self.events.write(&e);
+            self.hub.send(&e, owner);
         }
     }
 
-    // Some(event) if the open looks wrong
-    fn decide(&self, ev: &FanotifyEvent) -> Option<Event> {
+    // Some((event, owner of the file)) if the open looks wrong
+    fn decide(&self, ev: &FanotifyEvent) -> Option<(Event, u32)> {
         let pid = ev.pid();
         if pid as u32 == std::process::id() {
             return None;
@@ -276,17 +291,20 @@ impl Daemon {
                 }
                 None
             }
-            Verdict::Block(why) => Some(Event {
-                time: events::now(),
-                blocked: self.cfg.mode == Mode::Enforce,
-                guard: g.name.clone(),
-                pid,
-                uid,
-                exe,
-                file: file.display().to_string(),
-                why,
-                parents: proc::lineage(p.ppid, 4),
-            }),
+            Verdict::Block(why) => Some((
+                Event {
+                    time: events::now(),
+                    blocked: self.cfg.mode == Mode::Enforce,
+                    guard: g.name.clone(),
+                    pid,
+                    uid,
+                    exe,
+                    file: file.display().to_string(),
+                    why,
+                    parents: proc::lineage(p.ppid, 4),
+                },
+                st.st_uid,
+            )),
         }
     }
 }

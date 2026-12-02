@@ -137,7 +137,7 @@ fn group(evs: &[Event]) -> BTreeMap<(String, String, String), Group> {
 }
 
 // allowing any of these would let every script through
-fn is_generic(exe: &str) -> bool {
+pub fn is_generic(exe: &str) -> bool {
     const TOOLS: &[&str] = &[
         "sh", "bash", "zsh", "fish", "dash", "ksh", "busybox", "env", "sudo", "doas", "su", "cat",
         "cp", "mv", "dd", "tar", "zip", "7z", "rsync", "scp", "grep", "rg", "find", "xargs",

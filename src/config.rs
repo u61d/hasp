@@ -53,7 +53,34 @@ fn default_rescan() -> u64 {
 
 pub fn load(path: &Path) -> Result<Config, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    parse(&text)
+    let mut cfg = parse(&text)?;
+    let extra = fs::read_to_string(allowed_path(path)).unwrap_or_default();
+    add_allowed(&mut cfg, &extra);
+    Ok(cfg)
+}
+
+// what hasp allow wrote, next to the config
+pub fn allowed_path(cfg_path: &Path) -> PathBuf {
+    cfg_path.with_file_name("allowed")
+}
+
+// "<guard> <program>" per line
+fn add_allowed(cfg: &mut Config, text: &str) {
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((guard, exe)) = line.split_once(' ') else {
+            continue;
+        };
+        let exe = PathBuf::from(exe.trim());
+        if !exe.is_absolute() {
+            continue;
+        }
+        if let Some(g) = cfg.guards.iter_mut().find(|g| g.name == guard) {
+            g.allow.push(exe);
+        }
+    }
 }
 
 pub fn parse(text: &str) -> Result<Config, String> {
@@ -198,6 +225,17 @@ mod tests {
         assert!(g.wants("id_ed25519"));
         assert!(!g.wants("id_ed25519.pub"));
         assert!(!g.wants("known_hosts.old"));
+    }
+
+    #[test]
+    fn allowed_file() {
+        let mut cfg =
+            parse("mode = \"watch\"\n[[guard]]\nname = \"ssh\"\npaths = [\"~/.ssh\"]\n").unwrap();
+        add_allowed(
+            &mut cfg,
+            "# comment\nssh /usr/bin/my tool\nnope /usr/bin/x\nssh relative\n",
+        );
+        assert_eq!(cfg.guards[0].allow, vec![PathBuf::from("/usr/bin/my tool")]);
     }
 
     #[test]
